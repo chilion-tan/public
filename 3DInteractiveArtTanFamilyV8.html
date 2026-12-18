@@ -106,7 +106,7 @@
   <input type="file" id="files-input" accept=".glb,.gltf" multiple style="display:none" />
 
   <script type="module">
-    /*Name in gift box line 776 belowaddNamedGiftBox(name). Name for 3D text line 1124 in async function addRequested3DWords 
+    /*Name in gift box line 789 belowaddNamedGiftBox(name). Name for 3D text line 1177 in async function addRequested3DWords 
     Line 949, controls the diameter of text ring around the tree while Line 1171, controls the height, radius: 2.0 control the curvature of the text
     Greeting: moved down 0.585 m; ring radius reduced 3.4 → 3.06 m, height scale 0.66 to text at line 1171. Merry Christmas: moved up 0.190 m; ring 
     diameter reduced 6.0 → 5.4 m, and height changes are set at lines 1171 and 1189. Floating speed is set at lines 545–547.  */
@@ -786,12 +786,13 @@
     const giftContents = buildProceduralGift(giftGroup);
     applyReflectiveFinish(giftGroup);
     registerFloatingObject(giftGroup);
-    addGiftFaceLabels(giftContents, 'Meng Teck').catch((error) => {
+    addGiftFaceLabels(giftContents, 'Lilian').catch((error) => {
       console.error("Could not create labels for Gift box:", error);
     });
-    addNamedGiftBox('LiLian');
-    addNamedGiftBox('Hong Thai');
-
+    addNamedGiftBox('Cherissa');
+    addNamedGiftBox('Cherylin');
+    addNamedGiftBox('Zinia');
+    //addNamedGiftBox('Ramu');
     function buildCandyCane() {
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, -1.35, 0),
@@ -1173,7 +1174,7 @@
       });
       await generate3DWordsAsGLB({
         ...sharedSettings,
-        wordsInput: 'Zen, Zion, Zinia, Cherylin, Cherissa',
+        wordsInput: 'Hong Thai, Zen, Zion, Ramu, Asher',
         fontChoice: 'Optimer Bold',
         wordSize: 3.95,
         wordThickness: 0.8,
