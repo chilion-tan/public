@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Christmas Interactive Art V7 + 3D Text GLB Generator</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #040b14;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+
+    #drop-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 11, 20, 0.85);
+      border: 3px dashed #f59e0b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fef3c7;
+      font-size: 1.5rem;
+      letter-spacing: 0.04em;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      z-index: 10;
+    }
+    #drop-overlay.active { opacity: 1; }
+
+    #hint {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(254, 243, 199, 0.85);
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      pointer-events: none;
+      transition: opacity 0.5s ease;
+      z-index: 5;
+      white-space: nowrap;
+    }
+
+    #music-player {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 6;
+      padding: 10px 12px;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      color: #fef3c7;
+      font-size: 0.75rem;
+    }
+    #music-player audio {
+      display: block;
+      width: min(280px, calc(100vw - 32px));
+      height: 36px;
+    }
+    #music-player p { margin-top: 6px; }
+    #music-player a { color: #fcd34d; }
+
+    @media (max-width: 700px) {
+      #hint { bottom: 110px; }
+      #music-player { right: 50%; transform: translateX(50%); }
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/",
+        "lil-gui": "https://unpkg.com/lil-gui@0.19.2/dist/lil-gui.esm.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="drop-overlay">Drop .GLB files or your asset/ folder anywhere</div>
+  <div id="hint">Open Scene Controls to load asset/ folder or create 3D Friend Names • F: Fullscreen • H: Toggle UI</div>
+  <aside id="music-player" aria-label="Christmas music player">
+    <audio controls preload="none">
+      <source src="https://upload.wikimedia.org/wikipedia/commons/b/b7/We_Wish_you_a_Merry_Christmas_%28Kevin_MacLeod_%29_%28ISRC_USUAN1100369%29.oga" type="audio/ogg" />
+      Your browser does not support embedded audio.
+    </audio>
+    <p>
+      “We Wish You a Merry Christmas” — Kevin MacLeod |
+      <a href="https://commons.wikimedia.org/wiki/File:We_Wish_you_a_Merry_Christmas_(Kevin_MacLeod_)_(ISRC_USUAN1100369).oga" target="_blank" rel="noopener noreferrer">Source</a> |
+      <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">CC BY 3.0</a>
+    </p>
+  </aside>
+
+  <!-- Hidden file inputs for CORS-free local file & folder loading -->
+  <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none" />
+  <input type="file" id="files-input" accept=".glb,.gltf" multiple style="display:none" />
+
+  <script type="module">
+    /*Name in gift box line 789 belowaddNamedGiftBox(name). Name for 3D text line 1177 in async function addRequested3DWords 
+    Line 949, controls the diameter of text ring around the tree while Line 1171, controls the height, radius: 2.0 control the curvature of the text
+    Greeting: moved down 0.585 m; ring radius reduced 3.4 → 3.06 m, height scale 0.66 to text at line 1171. Merry Christmas: moved up 0.190 m; ring 
+    diameter reduced 6.0 → 5.4 m, and height changes are set at lines 1171 and 1189. Floating speed is set at lines 545–547.  */
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+    import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+    import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+    import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+    import GUI from 'lil-gui';
+
+    // Optional: If hosting on a local/web server, list filenames inside asset/ here to auto-load them:
+    const ASSET_MANIFEST = [
+      // 'asset/santa.glb',
+      // 'asset/tree.glb',
+      // 'asset/reindeer.glb'
+    ];
+
+    // Public CORS-enabled Three.js Typeface Fonts
+    const PUBLIC_FONTS = {
+      'Helvetiker Bold': 'https://unpkg.com/three@0.170.0/examples/fonts/helvetiker_bold.typeface.json',
+      'Helvetiker Regular': 'https://unpkg.com/three@0.170.0/examples/fonts/helvetiker_regular.typeface.json',
+      'Optimer Bold': 'https://unpkg.com/three@0.170.0/examples/fonts/optimer_bold.typeface.json',
+      'Gentilis Bold': 'https://unpkg.com/three@0.170.0/examples/fonts/gentilis_bold.typeface.json'
+    };
+
+    // Live Settings Object (Christmas Palette)
+    const params = {
+      bgColor: '#040b14',
+      snowColor: '#ffffff',
+      flightSpeed: 0.08,
+      snowFallSpeed: 1.3,
+      snowSway: 0.85,
+      bloomStrength: 0.25, //set default screen wide glow intensity (UnrealBloomPass)
+      bloomRadius: 0.55,
+      bloomThreshold: 0.25,
+      addedObjectReflection: 1.0,  //default reflection intensity for all added GLB objects (not emissive glow). 
+      addedObjectMetalness: 0.95, //default metalness for all added GLB objects. Metalness, Roughness and Reflection are the three main factors that control how reflective
+      addedObjectRoughness: 0.02,  //default roughness for all added GLB objects. WordShine controls the emissive glow of generated 3D text, not the reflection of GLB objects. 
+      addedObjectSpinSpeed: 0.95, //default spin speed for all added GLB objects. 0.0 = no spin, 1.0 = fast spin
+
+      // 3D Word / Friend Name GLB Generator Settings
+      wordsInput: 'Type your msg here & click Create 3d GLB to add into scene',
+      fontChoice: 'Helvetiker Bold',
+      wordSize: 1.0,
+      wordThickness: 0.25,
+      wordColor: '#ffd700',
+      wordShine: 0.9,
+      wordTransparency: 0.0,
+      downloadGeneratedGlb: false
+    };
+    /*The scene-wide glow comes from the UnrealBloomPass at line 205, controlled by Glow Intensity('bloomStrength', 0, 2.5, 0.05) at line 1262.
+      Generated text also has its own emissive contribution: emissiveIntensity: 0.18 at line 888. The reflection settings 
+      affect reflections, not emissive glow.
+    */
+    // 1. Scene, Camera & Renderer
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(params.bgColor);
+    scene.fog = new THREE.FogExp2(params.bgColor, 0.028);
+    const backdropGroup = new THREE.Group();
+    backdropGroup.name = 'backdrop';
+    scene.add(backdropGroup);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 2.5, 15);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    document.body.appendChild(renderer.domElement);
+
+    const roomEnvironment = new RoomEnvironment();
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const reflectionEnvironmentTarget = pmremGenerator.fromScene(roomEnvironment);
+    roomEnvironment.dispose();
+    pmremGenerator.dispose();
+    const reflectionEnvironment = reflectionEnvironmentTarget.texture;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+
+    // 2. Post-Processing Bloom Pipeline
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      params.bloomStrength,
+      params.bloomRadius,
+      params.bloomThreshold
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+
+    // 3. Festive Christmas Lighting
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.8));
+
+    const warmGoldLight = new THREE.DirectionalLight(0xfde68a, 2.6);
+    warmGoldLight.position.set(6, 12, 8);
+    scene.add(warmGoldLight);
+
+    const festiveRedLight = new THREE.PointLight(0xef4444, 5, 30);
+    festiveRedLight.position.set(-7, 2, 5);
+    scene.add(festiveRedLight);
+
+    const evergreenLight = new THREE.PointLight(0x10b981, 5, 30);
+    evergreenLight.position.set(7, -3, -5);
+    scene.add(evergreenLight);
+
+    // 4. Procedural Snowflake Texture with Distinct Spikes & Branches
+    function createSnowflakeTexture() {
+      const size = 256;
+      const half = size / 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.save();
+      ctx.translate(half, half);
+
+      const coreGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, 26);
+      coreGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      coreGrad.addColorStop(0.6, 'rgba(224, 242, 254, 0.55)');
+      coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (let i = 0; i < 6; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 3);
+
+        ctx.lineWidth = 5.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -112);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, -120);
+        ctx.lineTo(-10, -102);
+        ctx.lineTo(0, -106);
+        ctx.lineTo(10, -102);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -84);
+        ctx.lineTo(-24, -104);
+        ctx.moveTo(0, -84);
+        ctx.lineTo(24, -104);
+        ctx.stroke();
+
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-14, -95);
+        ctx.lineTo(-14, -108);
+        ctx.moveTo(14, -95);
+        ctx.lineTo(14, -108);
+        ctx.stroke();
+
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -56);
+        ctx.lineTo(-30, -78);
+        ctx.moveTo(0, -56);
+        ctx.lineTo(30, -78);
+        ctx.stroke();
+
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -30);
+        ctx.lineTo(-22, -46);
+        ctx.moveTo(0, -30);
+        ctx.lineTo(22, -46);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    // 5. Falling Snowflake Particle System (600 particles)
+    const snowCount = 600;
+    const snowPositions = new Float32Array(snowCount * 3);
+    const snowMeta = Array.from({ length: snowCount }, (_, i) => {
+      const x = (Math.random() - 0.5) * 32;
+      const y = (Math.random() - 0.5) * 24;
+      const z = (Math.random() - 0.5) * 32;
+      snowPositions[i * 3] = x;
+      snowPositions[i * 3 + 1] = y;
+      snowPositions[i * 3 + 2] = z;
+      return {
+        baseX: x,
+        baseZ: z,
+        fallRate: 0.6 + Math.random() * 1.1,
+        phase: Math.random() * Math.PI * 2
+      };
+    });
+
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+
+    const snowMat = new THREE.PointsMaterial({
+      color: params.snowColor,
+      map: createSnowflakeTexture(),
+      size: 0.58,
+      transparent: true,
+      opacity: 0.95,
+      alphaTest: 0.04,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+
+    const snowSystem = new THREE.Points(snowGeo, snowMat);
+    backdropGroup.add(snowSystem);
+
+    // 6. 30 Reflective DodecahedronGeometry(16 faces) (IcosahedronGeometry 20) Instances with Random Color & Random Opacity
+    const shapeCount = 30;
+    const shapeGeo = new THREE.DodecahedronGeometry(0.48, 0);
+    const instanceOpacities = new Float32Array(shapeCount);
+    const opacityAttr = new THREE.InstancedBufferAttribute(instanceOpacities, 1);
+    shapeGeo.setAttribute('instanceOpacity', opacityAttr);
+
+    const shapeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      envMap: reflectionEnvironment,
+      envMapIntensity: params.addedObjectReflection,
+      roughness: params.addedObjectRoughness,
+      metalness: params.addedObjectMetalness,
+      transparent: true,
+      opacity: 1.0
+    });
+
+    const addedObjectMaterials = new Set();
+    function applyReflectiveFinish(root) {
+      root.traverse((object) => {
+        if (!object.isMesh) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((material) => {
+          if (!material || !material.isMeshStandardMaterial) return;
+          material.envMap = reflectionEnvironment;
+          material.envMapIntensity = params.addedObjectReflection;
+          material.metalness = params.addedObjectMetalness;
+          material.roughness = params.addedObjectRoughness;
+          material.needsUpdate = true;
+          addedObjectMaterials.add(material);
+        });
+      });
+    }
+
+    function unregisterReflectiveFinish(root) {
+      root.traverse((object) => {
+        if (!object.isMesh) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((material) => addedObjectMaterials.delete(material));
+      });
+    }
+
+    function updateReflectiveFinish() {
+      shapeMat.envMapIntensity = params.addedObjectReflection;
+      shapeMat.metalness = params.addedObjectMetalness;
+      shapeMat.roughness = params.addedObjectRoughness;
+      addedObjectMaterials.forEach((material) => {
+        material.envMapIntensity = params.addedObjectReflection;
+        material.metalness = params.addedObjectMetalness;
+        material.roughness = params.addedObjectRoughness;
+      });
+    }
+
+    shapeMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           attribute float instanceOpacity;
+           varying float vInstanceOpacity;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vInstanceOpacity = instanceOpacity;`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying float vInstanceOpacity;`
+        )
+        .replace(
+          '#include <dithering_fragment>',
+          `gl_FragColor.a *= vInstanceOpacity;
+           #include <dithering_fragment>`
+        );
+    };
+
+    const instancedShapes = new THREE.InstancedMesh(shapeGeo, shapeMat, shapeCount);
+    scene.add(instancedShapes);
+
+    const dummy = new THREE.Object3D();
+    const tempColor = new THREE.Color();
+
+    function randomizeShapesAppearance() {
+      for (let i = 0; i < shapeCount; i++) {
+        tempColor.setHSL(Math.random(), 0.75 + Math.random() * 0.25, 0.45 + Math.random() * 0.25);
+        instancedShapes.setColorAt(i, tempColor);
+        opacityAttr.array[i] = 0.25 + Math.random() * 0.75;
+      }
+      if (instancedShapes.instanceColor) instancedShapes.instanceColor.needsUpdate = true;
+      opacityAttr.needsUpdate = true;
+    }
+    randomizeShapesAppearance();
+
+    const shapeData = Array.from({ length: shapeCount }, () => ({
+      scale: 0.55 + Math.random() * 1.05
+    }));
+
+    // 7. Standalone Centerpiece: Procedural Stylized 3D Christmas Tree
+    const treeGroup = new THREE.Group();
+    backdropGroup.add(treeGroup);
+
+    let treeStar;
+    let treeStarLight;
+    function buildFestiveTree() {
+      const foliageMat = new THREE.MeshStandardMaterial({
+        color: 0x0f5132,
+        emissive: 0x062c1b,
+        emissiveIntensity: 0.3,
+        roughness: 0.65,
+        metalness: 0.1
+      });
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 });
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 1.2, 12), trunkMat);
+      trunk.position.y = -2.2;
+      treeGroup.add(trunk);
+
+      const tiers = [
+        { r: 2.1, h: 2.2, y: -0.8 },
+        { r: 1.6, h: 2.0, y: 0.5 },
+        { r: 1.1, h: 1.7, y: 1.7 }
+      ];
+      tiers.forEach((t) => {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 16), foliageMat);
+        cone.position.y = t.y;
+        treeGroup.add(cone);
+      });
+
+      const starGeo = new THREE.OctahedronGeometry(0.45, 0);
+      const starMat = new THREE.MeshPhysicalMaterial({
+        color: 0xfef08a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.4,
+        envMap: reflectionEnvironment,
+        envMapIntensity: 2,
+        roughness: 0.08,
+        metalness: 0.85,
+        clearcoat: 1,
+        clearcoatRoughness: 0.04
+      });
+      treeStar = new THREE.Mesh(starGeo, starMat);
+      treeStar.position.y = 2.8;
+      treeGroup.add(treeStar);
+
+      treeStarLight = new THREE.PointLight(0xffd75e, 2.5, 5);
+      treeStarLight.position.copy(treeStar.position);
+      treeGroup.add(treeStarLight);
+    }
+    buildFestiveTree();
+
+    // 8. Backdrop Flamingo Flock + Bouncing Object Manager
+    const flightPath = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(-5, 1, 2),
+        new THREE.Vector3(0, 2.5, -3),
+        new THREE.Vector3(5, -1, 2),
+        new THREE.Vector3(0, -2, 5)
+      ],
+      true
+    );
+
+    const flamingoMixers = [];
+    const flamingoGroup = new THREE.Group();
+    backdropGroup.add(flamingoGroup);
+    const flamingoFormationOffsets = [
+      [0, 0, 0],
+      [-1.2, 0, -1.2],
+      [1.2, 0, -1.2],
+      [-2.4, 0, -2.4],
+      [2.4, 0, -2.4]
+    ];
+
+    const dynamicObjects = [];
+    const floatingObjects = [];
+    const sceneHalfExtents = new THREE.Vector3(8.5, 7.5, 8.5);
+    const sceneAxes = ['x', 'y', 'z'];
+    const loader = new GLTFLoader();
+    const exporter = new GLTFExporter();
+    const fontLoader = new FontLoader();
+    const loadedFontsCache = {};
+
+    function registerFloatingObject(object, radiusOverride) {
+      const bounds = new THREE.Box3().setFromObject(object);
+      const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+      const radius = Math.max(radiusOverride ?? sphere.radius, 0.4);
+      const body = {
+        object,
+        radius,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 3.2,
+          (Math.random() - 0.5) * 3.2,
+          (Math.random() - 0.5) * 3.2
+        ),
+        angularVelocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 2.4,
+          (Math.random() - 0.5) * 2.4,
+          (Math.random() - 0.5) * 2.4
+        )
+      };
+      const maxX = Math.max(0, sceneHalfExtents.x - radius);
+      const maxY = Math.max(0, sceneHalfExtents.y - radius);
+      const maxZ = Math.max(0, sceneHalfExtents.z - radius);
+
+      object.position.set(
+        (Math.random() * 2 - 1) * maxX,
+        (Math.random() * 2 - 1) * maxY,
+        (Math.random() * 2 - 1) * maxZ
+      );
+
+      object.rotation.set(
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2
+      );
+      floatingObjects.push(body);
+      return body;
+    }
+
+    function updateFloatingObjects(delta) {
+      floatingObjects.forEach((body) => {
+        body.object.position.addScaledVector(body.velocity, delta);
+        body.object.rotation.x += body.angularVelocity.x * delta * params.addedObjectSpinSpeed;
+        body.object.rotation.y += body.angularVelocity.y * delta * params.addedObjectSpinSpeed;
+        body.object.rotation.z += body.angularVelocity.z * delta * params.addedObjectSpinSpeed;
+        sceneAxes.forEach((axis) => {
+          const limit = Math.max(0, sceneHalfExtents[axis] - body.radius);
+          if (body.object.position[axis] > limit) {
+            body.object.position[axis] = limit;
+            if (body.velocity[axis] > 0) body.velocity[axis] *= -0.85;
+          } else if (body.object.position[axis] < -limit) {
+            body.object.position[axis] = -limit;
+            if (body.velocity[axis] < 0) body.velocity[axis] *= -0.85;
+          }
+        });
+      });
+    }
+
+    function unregisterFloatingObject(object) {
+      const index = floatingObjects.findIndex((body) => body.object === object);
+      if (index !== -1) floatingObjects.splice(index, 1);
+    }
+
+    const shapeBodies = shapeData.map((data) => {
+      const proxy = new THREE.Object3D();
+      return {
+        body: registerFloatingObject(proxy, data.scale * 0.48),
+        scale: data.scale
+      };
+    });
+
+    function setOrbitingFlamingo(gltf) {
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scaleFactor = 2.76 / maxDim;
+
+      model.scale.setScalar(scaleFactor);
+      model.position.sub(center.multiplyScalar(scaleFactor));
+      flamingoFormationOffsets.forEach(([x, y, z]) => {
+        const bird = cloneSkeleton(model);
+        bird.position.set(x, y, z);
+        flamingoGroup.add(bird);
+        if (gltf.animations && gltf.animations.length > 0) {
+          const mixer = new THREE.AnimationMixer(bird);
+          gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+          flamingoMixers.push(mixer);
+        }
+      });
+    }
+    
+    loader.load('https://threejs.org/examples/models/gltf/Flamingo.glb', setOrbitingFlamingo);
+    // Procedural gifts move independently from the non-colliding backdrop.
+    const giftGroup = new THREE.Group();
+    giftGroup.name = 'Gift_Boxes';
+    scene.add(giftGroup);
+    // --- NEW: Procedural gift box (fully offline, no GLB) ---
+    function buildProceduralGift(giftRoot) {
+      const g = new THREE.Group();
+
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: 0xdc2626,
+        roughness: 0.35,
+        metalness: 0.1,
+        clearcoat: 0.8,
+        clearcoatRoughness: 0.1
+      });
+      const ribbonMat = new THREE.MeshPhysicalMaterial({
+        color: 0xfd5580,
+        roughness: 0.2,
+        metalness: 0.6,
+        emissive: 0x8a6d00,
+        emissiveIntensity: 0.1,
+        clearcoat: 0.9
+      });
+
+      // Box body
+      const body = new THREE.Mesh(new RoundedBoxGeometry(1.6, 1.2, 1.6, 4, 0.08), bodyMat);
+      g.add(body);
+
+      // Ribbon cross (slightly larger than body so it sits proud)
+      const ribbonX = new THREE.Mesh(new THREE.BoxGeometry(1.66, 1.26, 0.26), ribbonMat);
+      const ribbonZ = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.26, 1.66), ribbonMat);
+      g.add(ribbonX, ribbonZ);
+
+      // Lid ribbon wrap on top
+      const lidRibbonX = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.06, 0.26), ribbonMat);
+      lidRibbonX.position.y = 0.63;
+      const lidRibbonZ = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 1.66), ribbonMat);
+      lidRibbonZ.position.y = 0.63;
+      g.add(lidRibbonX, lidRibbonZ);
+
+      function createBowLoop(x, rotation) {
+        const loopShape = new THREE.Shape();
+        loopShape.absellipse(0, 0, 0.36, 0.24, 0, Math.PI * 2, false, 0);
+        const opening = new THREE.Path();
+        opening.absellipse(0, 0, 0.25, 0.13, 0, Math.PI * 2, true, 0);
+        loopShape.holes.push(opening);
+
+        const loopGeometry = new THREE.ExtrudeGeometry(loopShape, {
+          depth: 0.06,
+          bevelEnabled: true,
+          bevelSegments: 3,
+          bevelSize: 0.015,
+          bevelThickness: 0.01
+        });
+        const loop = new THREE.Mesh(loopGeometry, ribbonMat);
+        loop.position.set(x, 0.8, -0.03);
+        loop.rotation.z = rotation;
+        return loop;
+      }
+
+      const bowL = createBowLoop(-0.25, -Math.PI / 8);
+      const bowR = createBowLoop(0.25, Math.PI / 8);
+
+      const tailShape = new THREE.Shape();
+      tailShape.moveTo(-0.13, 0);
+      tailShape.lineTo(0.13, 0);
+      tailShape.lineTo(0.13, -0.55);
+      tailShape.lineTo(0, -0.4);
+      tailShape.lineTo(-0.13, -0.55);
+      tailShape.closePath();
+      const tailGeometry = new THREE.ExtrudeGeometry(tailShape, {
+        depth: 0.05,
+        bevelEnabled: true,
+        bevelSegments: 3,
+        bevelSize: 0.01,
+        bevelThickness: 0.01
+      });
+      const tailL = new THREE.Mesh(tailGeometry, ribbonMat);
+      tailL.position.set(-0.14, 0.62, 0.78);
+      tailL.rotation.z = -0.08;
+      const tailR = new THREE.Mesh(tailGeometry, ribbonMat);
+      tailR.position.set(0.14, 0.62, 0.78);
+      tailR.rotation.z = 0.08;
+
+      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), ribbonMat);
+      knot.position.set(0, 0.8, 0);
+
+      g.add(bowL, bowR, tailL, tailR, knot);
+
+      // Center the gift around its collision pivot.
+      const box = new THREE.Box3().setFromObject(g);
+      const center = box.getCenter(new THREE.Vector3());
+      g.position.sub(center);
+
+      const pivot = new THREE.Group();
+      pivot.add(g);
+      giftRoot.add(pivot);
+      return g;
+    }
+
+    async function addGiftFaceLabels(contentGroup, name) {
+      const font = await getFontAsync('Helvetiker Bold');
+      const geometry = new TextGeometry(name, {
+        font,
+        size: 0.28,
+        depth: 0.04,
+        curveSegments: 8,
+        bevelEnabled: true,
+        bevelThickness: 0.006,
+        bevelSize: 0.008,
+        bevelSegments: 2
+      });
+      geometry.computeBoundingBox();
+      const dimensions = new THREE.Vector3();
+      geometry.boundingBox.getSize(dimensions);
+      const scale = Math.min(1, 1.28 / dimensions.x, 0.38 / dimensions.y);
+      geometry.scale(scale, scale, scale);
+      geometry.computeBoundingBox();
+      geometry.center();
+
+      const material = new THREE.MeshPhysicalMaterial({
+        color: 0xfff4cf,
+        emissive: 0x3d2600,
+        emissiveIntensity: 0.08,
+        roughness: 0.2,
+        metalness: 0.8,
+        clearcoat: 0.8,
+        clearcoatRoughness: 0.1
+      });
+      const faces = [
+        { position: [0, 0, 0.85], rotationY: 0 },
+        { position: [0, 0, -0.85], rotationY: Math.PI },
+        { position: [0.85, 0, 0], rotationY: Math.PI / 2 },
+        { position: [-0.85, 0, 0], rotationY: -Math.PI / 2 }
+      ];
+
+      faces.forEach(({ position, rotationY }) => {
+        const label = new THREE.Mesh(geometry, material);
+        label.position.set(...position);
+        label.rotation.y = rotationY;
+        contentGroup.add(label);
+        applyReflectiveFinish(label);
+      });
+    }
+
+    function addNamedGiftBox(name) {
+      const group = new THREE.Group();
+      group.name = `Gift_${name}`;
+      scene.add(group);
+      const contents = buildProceduralGift(group);
+      applyReflectiveFinish(group);
+      registerFloatingObject(group);
+      addGiftFaceLabels(contents, name).catch((error) => {
+        console.error(`Could not create labels for ${name}'s gift box:`, error);
+      });
+    }
+
+    const giftContents = buildProceduralGift(giftGroup);
+    applyReflectiveFinish(giftGroup);
+    registerFloatingObject(giftGroup);
+    addGiftFaceLabels(giftContents, 'Wilson').catch((error) => {
+      console.error("Could not create labels for Gift box:", error);
+    });
+    addNamedGiftBox('Chee Keong');
+    //addNamedGiftBox('Hong Thai');
+
+    function buildCandyCane() {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -1.35, 0),
+        new THREE.Vector3(0, -0.35, 0),
+        new THREE.Vector3(0, 0.7, 0),
+        new THREE.Vector3(0.08, 1.3, 0),
+        new THREE.Vector3(0.38, 1.55, 0),
+        new THREE.Vector3(0.68, 1.4, 0),
+        new THREE.Vector3(0.7, 1.05, 0)
+      ]);
+      const tubularSegments = 96;
+      const radialSegments = 12;
+      const geometry = new THREE.TubeGeometry(curve, tubularSegments, 0.12, radialSegments, false);
+      const red = new THREE.Color(0xdc2626);
+      const white = new THREE.Color(0xffffff);
+      const colors = [];
+
+      for (let i = 0; i <= tubularSegments; i++) {
+        const stripeColor = Math.floor(i / 8) % 2 === 0 ? red : white;
+        for (let j = 0; j <= radialSegments; j++) {
+          colors.push(stripeColor.r, stripeColor.g, stripeColor.b);
+        }
+      }
+
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      const cane = new THREE.Group();
+      cane.add(new THREE.Mesh(
+        geometry,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.05 })
+      ));
+      return cane;
+    }
+
+    [
+      { x: -3.8, rotation: -0.12 },
+      { x: 3.8, rotation: 0.12 }
+    ].forEach(({ x, rotation }) => {
+      const cane = buildCandyCane();
+      cane.position.set(x, -1.45, 2.4);
+      cane.rotation.z = rotation;
+      cane.scale.setScalar(0.8);
+      scene.add(cane);
+      applyReflectiveFinish(cane);
+      registerFloatingObject(cane);
+    });
+
+    function buildSnowman(scarfColor) {
+      const snowman = new THREE.Group();
+      const snowMaterial = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.78 });
+      const darkMaterial = new THREE.MeshStandardMaterial({ color: 0x172033, roughness: 0.45 });
+      const scarfMaterial = new THREE.MeshStandardMaterial({ color: scarfColor, roughness: 0.45 });
+      const carrotMaterial = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 });
+
+      const base = new THREE.Mesh(new THREE.SphereGeometry(0.58, 20, 16), snowMaterial);
+      base.position.y = -0.35;
+      const torso = new THREE.Mesh(new THREE.SphereGeometry(0.43, 20, 16), snowMaterial);
+      torso.position.y = 0.38;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16), snowMaterial);
+      head.position.y = 1.02;
+      snowman.add(base, torso, head);
+
+      const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.09, 8, 24), scarfMaterial);
+      scarf.rotation.x = Math.PI / 2;
+      scarf.position.y = 0.68;
+      snowman.add(scarf);
+
+      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.09, 16), darkMaterial);
+      hatBrim.position.y = 1.31;
+      const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.26, 0.42, 16), darkMaterial);
+      hatTop.position.y = 1.55;
+      snowman.add(hatBrim, hatTop);
+
+      [-0.11, 0.11].forEach((x) => {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), darkMaterial);
+        eye.position.set(x, 1.06, 0.27);
+        snowman.add(eye);
+      });
+
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 10), carrotMaterial);
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, 0.96, 0.42);
+      snowman.add(nose);
+
+      [-0.05, -0.3, -0.55].forEach((y) => {
+        const button = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), darkMaterial);
+        button.position.set(0, y, 0.41);
+        snowman.add(button);
+      });
+
+      return snowman;
+    }
+
+    [
+      { x: -2.8, scarf: 0x16a34a },
+      { x: 2.8, scarf: 0x2563eb }
+    ].forEach(({ x, scarf }) => {
+      const snowman = buildSnowman(scarf);
+      snowman.position.set(x, -2.65, 2.3);
+      snowman.scale.setScalar(0.8);
+      scene.add(snowman);
+      applyReflectiveFinish(snowman);
+      registerFloatingObject(snowman);
+    });
+
+    // --- NEW: Gift box (Pixabay replacement via CORS-enabled GLB) ---
+    /*loader.load(
+    'https://threejs.org/examples/models/gltf/Gift.glb',
+    (gltf) => {
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scaleFactor = 1.8 / maxDim;
+
+      model.scale.setScalar(scaleFactor);
+      model.position.sub(center.multiplyScalar(scaleFactor));
+      giftGroup.add(model);
+
+      // If the gift GLB has animations, play them (mirrors flamingo logic).
+      if (gltf.animations && gltf.animations.length > 0) {
+        const mixer = new THREE.AnimationMixer(model);
+        gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+        giftGroup.userData.mixer = mixer;
+      }
+    },
+      undefined,
+      () => {}
+    );*/
+
+    function addAnimatedGLTFToScene(gltf, label = 'Asset', options = {}) {
+      const model = gltf.scene;
+
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const centerZ = center.z;
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const targetSize = options.targetSize || 2.2;
+      const scaleFactor = targetSize / maxDim;
+
+      model.scale.setScalar(scaleFactor);
+      model.position.sub(center.multiplyScalar(scaleFactor));
+
+      const wrapper = new THREE.Group();
+      wrapper.name = label;
+      wrapper.add(model);
+      const parent = options.treeAttachment ? treeGroup : scene;
+      parent.add(wrapper);
+      if (options.treeAttachment) {
+        const attachment = options.treeAttachment;
+        const heightScale = attachment.heightScale ?? 0.65;
+        const renderedHeight = size.y * scaleFactor * heightScale;
+        wrapper.scale.y = heightScale;
+        wrapper.position.x = attachment.x ?? 0;
+        wrapper.position.z = (attachment.z ?? 1.5) + centerZ * scaleFactor;//default fall back if line 1172 did not explicitly set.
+        wrapper.position.y = attachment.y;
+        if (attachment.anchor === 'top') wrapper.position.y -= renderedHeight / 2;
+        if (attachment.anchor === 'bottom') wrapper.position.y += renderedHeight / 2;
+      } else {
+        registerFloatingObject(wrapper);
+      }
+      applyReflectiveFinish(wrapper);
+
+      let mixer = null;
+      if (gltf.animations && gltf.animations.length > 0) {
+        mixer = new THREE.AnimationMixer(model);
+        gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+      }
+
+      dynamicObjects.push({
+        wrapper,
+        mixer,
+        isText: Boolean(options.isText),
+        treeAttached: Boolean(options.treeAttachment)
+      });
+    }
+
+    function clearDynamicObjects(onlyText = false) {
+      for (let i = dynamicObjects.length - 1; i >= 0; i--) {
+        const item = dynamicObjects[i];
+        if (!onlyText || item.isText) {
+          if (item.mixer) item.mixer.stopAllAction();
+          if (!item.treeAttached) unregisterFloatingObject(item.wrapper);
+          unregisterReflectiveFinish(item.wrapper);
+          item.wrapper.parent?.remove(item.wrapper);
+          dynamicObjects.splice(i, 1);
+        }
+      }
+    }
+
+    function loadModelFiles(fileList) {
+      const validFiles = Array.from(fileList).filter((f) =>
+        /\.(glb|gltf)$/i.test(f.name)
+      );
+      if (validFiles.length === 0) return;
+
+      validFiles.forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          loader.parse(
+            event.target.result,
+            '',
+            (gltf) => addAnimatedGLTFToScene(gltf, file.name, { targetSize: 2.3 }),
+            (err) => console.warn(`Skipped invalid model ${file.name}:`, err)
+          );
+        };
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    if (window.location.protocol !== 'file:' && ASSET_MANIFEST.length > 0) {
+      ASSET_MANIFEST.forEach((path) => {
+        loader.load(
+          path,
+          (gltf) => addAnimatedGLTFToScene(gltf, path, { targetSize: 2.3 }),
+          undefined,
+          () => {}
+        );
+      });
+    }
+
+    // 9. Programmatic 3D Word & Friend Name -> .GLB Generator (Custom Size & Thickness)
+    function getFontAsync(fontName) {
+      if (loadedFontsCache[fontName]) {
+        return Promise.resolve(loadedFontsCache[fontName]);
+      }
+      const url = PUBLIC_FONTS[fontName] || PUBLIC_FONTS['Helvetiker Bold'];
+      return new Promise((resolve, reject) => {
+        fontLoader.load(
+          url,
+          (font) => {
+            loadedFontsCache[fontName] = font;
+            resolve(font);
+          },
+          undefined,
+          reject
+        );
+      });
+    }
+
+    function triggerGlbDownload(arrayBuffer, filename) {
+      const blob = new Blob([arrayBuffer], { type: 'model/gltf-binary' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function generate3DWordsAsGLB(settings = {}) {
+      const wordsInput = settings.wordsInput ?? params.wordsInput;
+      const fontChoice = settings.fontChoice ?? params.fontChoice;
+      const wordSize = settings.wordSize ?? params.wordSize;
+      const wordThickness = settings.wordThickness ?? params.wordThickness;
+      const wordColor = settings.wordColor ?? params.wordColor;
+      const wordShine = settings.wordShine ?? params.wordShine;
+      const wordTransparency = settings.wordTransparency ?? params.wordTransparency;
+      const rawWords = wordsInput
+        .split(/[\n,]+/)
+        .map((w) => w.trim())
+        .filter(Boolean);
+
+      if (rawWords.length === 0) return;
+
+      const font = await getFontAsync(fontChoice);
+      const opacity = Math.max(0.05, 1 - wordTransparency);
+      const isTransparent = wordTransparency > 0.01;
+      const roughness = Math.max(0.05, 1 - wordShine * 0.9);
+      const metalness = Math.min(1, wordShine * 0.95);
+
+      const letterSize = Math.max(0.2, wordSize);
+      const depth = Math.max(0.02, wordThickness);
+      const bevelThickness = Math.min(depth * 0.25, letterSize * 0.08);
+      const bevelSize = Math.min(letterSize * 0.05, depth * 0.15);
+
+      for (const word of rawWords) {//user input multiple words separated by commas, each will be processed individually
+        const textGeo = new TextGeometry(word, {
+          font,
+          size: letterSize,
+          depth,
+          curveSegments: 10,
+          bevelEnabled: true,
+          bevelThickness,
+          bevelSize,
+          bevelSegments: 8
+        });
+        textGeo.computeBoundingBox();
+        textGeo.center();
+        const desiredTargetSize = letterSize;
+        if (settings.treeAttachment?.radius) {
+          const positions = textGeo.attributes.position;
+          const initialSize = textGeo.boundingBox.getSize(new THREE.Vector3());
+          const initialMaxDim = Math.max(initialSize.x, initialSize.y, initialSize.z) || 1;
+          const geometryScale = desiredTargetSize / initialMaxDim;
+          const radius = settings.treeAttachment.radius / geometryScale;
+          for (let i = 0; i < positions.count; i++) {
+            const x = positions.getX(i);
+            const z = positions.getZ(i);
+            const angle = x / radius;
+            positions.setXYZ(
+              i,
+              radius * Math.sin(angle),
+              positions.getY(i),
+              radius * (Math.cos(angle) - 1) + z * Math.cos(angle)
+            );
+          }
+          positions.needsUpdate = true;
+          textGeo.computeVertexNormals();
+          textGeo.computeBoundingBox();
+          textGeo.computeBoundingSphere();
+        }
+
+        const textColor = typeof settings.wordColorForWord === 'function'
+          ? settings.wordColorForWord(word)
+          : wordColor;
+        const textMat = new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(textColor),
+          emissive: new THREE.Color(textColor),
+          emissiveIntensity: 0.18,
+          roughness,
+          metalness,
+          clearcoat: wordShine,
+          clearcoatRoughness: 0.1,
+          transparent: isTransparent,
+          opacity
+        });
+
+        const mesh = new THREE.Mesh(textGeo, textMat);
+        mesh.name = `Word_${word}`;
+
+        await new Promise((resolve) => {
+          exporter.parse(
+            mesh,
+            (glbBuffer) => {
+              if (settings.downloadGeneratedGlb ?? params.downloadGeneratedGlb) {
+                const safeName = word.replace(/[^a-z0-9_-]/gi, '_') || 'word';
+                triggerGlbDownload(glbBuffer, `${safeName}.glb`);
+              }
+              loader.parse(
+                glbBuffer,
+                '',
+                (gltf) => {
+                  addAnimatedGLTFToScene(gltf, word, {
+                    targetSize: desiredTargetSize,
+                    isText: true,
+                    treeAttachment: settings.treeAttachment
+                  });
+                  resolve();
+                },
+                () => resolve()
+              );
+            },
+            (err) => {
+              console.error('GLB export error:', err);
+              resolve();
+            },
+            { binary: true }
+          );
+        });
+      }
+    }
+
+    async function addRequested3DWords() {
+      const sharedSettings = {
+        wordShine: 0.9,
+        wordTransparency: 0.05
+      };
+
+      await generate3DWordsAsGLB({
+        ...sharedSettings,
+        wordsInput: 'Greeting From Chilion!!',
+        fontChoice: 'Gentilis Bold',
+        wordSize: 3.5,
+        wordThickness: 0.65,
+        wordColor: '#ffd700',
+        treeAttachment: { anchor: 'top', y: 3.315, z: 1.6, radius: 2.0, heightScale: 1.15 }
+      });
+      await generate3DWordsAsGLB({
+        ...sharedSettings,
+        wordsInput: 'Panday, Gordon',
+        fontChoice: 'Optimer Bold',
+        wordSize: 3.95,
+        wordThickness: 0.8,
+        wordColorForWord: () => new THREE.Color().setHSL(Math.random(), 0.8, 0.58)
+      });
+      await generate3DWordsAsGLB({
+        wordsInput: 'Merry Christmas',
+        fontChoice: 'Helvetiker Bold',
+        wordSize: 3.0,
+        wordThickness: 0.65,
+        wordColor: '#ff0060',
+        wordTransparency: 0.1,
+        wordShine: 0.6,
+        treeAttachment: { anchor: 'bottom', y: -1.71, z: 2.5, radius: 2.7, heightScale: 0.85 }
+      });
+    }
+
+    addRequested3DWords().catch((error) => {
+      console.error('Could not create the requested 3D words:', error);
+    });
+
+    // 10. Collapsible Control Panel (lil-gui)
+    const gui = new GUI({ title: 'Christmas Scene Controls' });
+    gui.close();
+
+    const assetsFolder = gui.addFolder('3D Assets (asset/ Folder)');
+    const folderInput = document.getElementById('folder-input');
+    const filesInput = document.getElementById('files-input');
+
+    folderInput.addEventListener('change', (e) => loadModelFiles(e.target.files));
+    filesInput.addEventListener('change', (e) => loadModelFiles(e.target.files));
+
+    const assetActions = {
+      loadAssetFolder: () => folderInput.click(),
+      loadMultipleGlbs: () => filesInput.click(),
+      clearAllModels: () => clearDynamicObjects(false),
+      rerandomizeShapes: () => randomizeShapesAppearance()
+    };
+    assetsFolder.add(assetActions, 'loadAssetFolder').name('Select asset/ Folder');
+    assetsFolder.add(assetActions, 'loadMultipleGlbs').name('Select .GLB Files');
+    assetsFolder.add(assetActions, 'rerandomizeShapes').name('Re-randomize 30 Shapes');
+    assetsFolder.add(assetActions, 'clearAllModels').name('Clear Added Objects');
+
+    const objectEffectsFolder = gui.addFolder('Added Object Effects');
+    objectEffectsFolder.add(params, 'addedObjectReflection', 0, 3, 0.05)
+      .name('Reflection Strength').onChange(updateReflectiveFinish);
+    objectEffectsFolder.add(params, 'addedObjectMetalness', 0, 1, 0.05)
+      .name('Metalness').onChange(updateReflectiveFinish);
+    objectEffectsFolder.add(params, 'addedObjectRoughness', 0.05, 1, 0.05)
+      .name('Surface Roughness').onChange(updateReflectiveFinish);
+    objectEffectsFolder.add(params, 'addedObjectSpinSpeed', 0, 2, 0.05)
+      .name('3D Spin Rate');
+    objectEffectsFolder.open();
+
+    const wordsFolder = gui.addFolder('3D Friends & Words (.GLB)');
+    wordsFolder.add(params, 'wordsInput').name('Names / Words (comma)');
+    wordsFolder.add(params, 'fontChoice', Object.keys(PUBLIC_FONTS)).name('Public Font');
+    wordsFolder.add(params, 'wordSize').name('3D Word Size (scene units)');
+    wordsFolder.add(params, 'wordThickness', 0.05, 1.8, 0.05).name('3D Thickness');
+    wordsFolder.addColor(params, 'wordColor').name('Text Color');
+    wordsFolder.add(params, 'wordShine', 0, 1, 0.05).name('Shine (Gloss/Metal)');
+    wordsFolder.add(params, 'wordTransparency', 0, 0.9, 0.05).name('Transparency');
+    wordsFolder.add(params, 'downloadGeneratedGlb').name('Also Download .GLB');
+
+    const wordActions = {
+      addWordsToScene: () => generate3DWordsAsGLB(),
+      clearWords: () => clearDynamicObjects(true)
+    };
+    wordsFolder.add(wordActions, 'addWordsToScene').name('Create 3D GLB & Add');
+    wordsFolder.add(wordActions, 'clearWords').name('Clear 3D Words');
+    wordsFolder.open();
+
+    const themeFolder = gui.addFolder('Christmas Theme & Snow');
+    themeFolder.addColor(params, 'bgColor').name('Night Sky').onChange((v) => {
+      scene.background.set(v);
+      scene.fog.color.set(v);
+    });
+    themeFolder.addColor(params, 'snowColor').name('Snowflake Tint').onChange((v) => {
+      snowMat.color.set(v);
+    });
+    themeFolder.add(params, 'snowFallSpeed', 0, 4, 0.1).name('Snowfall Speed');
+    themeFolder.add(params, 'snowSway', 0, 2.5, 0.1).name('Winter Wind Sway');
+    themeFolder.add(params, 'flightSpeed', 0, 0.3, 0.005).name('Flamingo Flight Speed');
+
+    const bloomFolder = gui.addFolder('Holiday Glow (Bloom)');
+    bloomFolder.add(params, 'bloomStrength', 0, 2.5, 0.05).name('Glow Intensity').onChange((v) => {
+      bloomPass.strength = v;
+    });
+    bloomFolder.add(params, 'bloomRadius', 0, 1.5, 0.05).name('Glow Spread').onChange((v) => {
+      bloomPass.radius = v;
+    });
+    bloomFolder.add(params, 'bloomThreshold', 0, 1, 0.02).name('Glow Threshold').onChange((v) => {
+      bloomPass.threshold = v;
+    });
+
+    // 11. Drag-and-Drop Support (Supports whole asset/ folder drop or multiple .GLB files)
+    const overlay = document.getElementById('drop-overlay');
+    const hint = document.getElementById('hint');
+    setTimeout(() => { hint.style.opacity = '0'; }, 7500);
+
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      overlay.classList.add('active');
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget === null) overlay.classList.remove('active');
+    });
+
+    async function traverseFileTree(item) {
+      if (item.isFile) {
+        return new Promise((resolve) => {
+          item.file((file) => resolve([file]), () => resolve([]));
+        });
+      }
+      if (item.isDirectory) {
+        const dirReader = item.createReader();
+        const entries = await new Promise((resolve) => {
+          dirReader.readEntries((res) => resolve(res), () => resolve([]));
+        });
+        const nested = await Promise.all(entries.map(traverseFileTree));
+        return nested.flat();
+      }
+      return [];
+    }
+
+    window.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      overlay.classList.remove('active');
+
+      const items = e.dataTransfer.items;
+      if (items && items.length > 0) {
+        const entryPromises = [];
+        for (const item of items) {
+          const entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+          if (entry) entryPromises.push(traverseFileTree(entry));
+        }
+        if (entryPromises.length > 0) {
+          const allFiles = (await Promise.all(entryPromises)).flat();
+          loadModelFiles(allFiles);
+          return;
+        }
+      }
+
+      if (e.dataTransfer.files.length > 0) {
+        loadModelFiles(e.dataTransfer.files);
+      }
+    });
+
+    // Keyboard shortcuts ('F' = Fullscreen, 'H' = Toggle GUI)
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'f') {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen().catch(() => {});
+        }
+      } else if (key === 'h') {
+        gui.show(gui._hidden);
+      }
+    });
+
+    // 12. Mouse Parallax & Window Resize
+    const mouse = { x: 0, y: 0 };
+    window.addEventListener('mousemove', (e) => {
+      mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    });
+
+    window.addEventListener('resize', () => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      composer.setSize(width, height);
+    });
+
+    // 13. Main Animation Loop
+    const clock = new THREE.Clock();
+    let flightAccum = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      flightAccum = (flightAccum + delta * params.flightSpeed) % 1;
+
+      treeGroup.rotation.set(
+        Math.sin(elapsed * 0.16) * 0.06,
+        elapsed * 0.5,//changed from 0.25 to 0.5 for slightly faster rotation
+        Math.cos(elapsed * 0.14) * 0.04
+      );
+      const starPulse = 1 + Math.sin(elapsed * 4.5) * 0.08;
+      treeStar.rotation.y = elapsed * 1.6;
+      treeStar.rotation.x = Math.sin(elapsed * 2.8) * 0.18;
+      treeStar.scale.setScalar(starPulse);
+      treeStar.material.emissiveIntensity = 1.1 + (starPulse - 1) * 4;
+      treeStarLight.intensity = 2.1 + (starPulse - 1) * 12;
+
+      updateFloatingObjects(delta);
+
+      // 30 bouncing reflective icosahedrons
+      shapeBodies.forEach(({ body, scale }, i) => {
+        dummy.position.copy(body.object.position);
+        dummy.rotation.copy(body.object.rotation);
+        dummy.scale.setScalar(scale);
+        dummy.updateMatrix();
+        instancedShapes.setMatrixAt(i, dummy.matrix);
+      });
+      instancedShapes.instanceMatrix.needsUpdate = true;
+
+      // 1,500 Falling Snowflakes with Winter Wind Drift
+      const posAttr = snowGeo.attributes.position;
+      for (let i = 0; i < snowCount; i++) {
+        const i3 = i * 3;
+        const meta = snowMeta[i];
+
+        posAttr.array[i3 + 1] -= delta * params.snowFallSpeed * meta.fallRate;
+        if (posAttr.array[i3 + 1] < -12) {
+          posAttr.array[i3 + 1] = 12;
+        }
+
+        posAttr.array[i3] = meta.baseX + Math.sin(elapsed * 0.9 + meta.phase) * params.snowSway;
+        posAttr.array[i3 + 2] = meta.baseZ + Math.cos(elapsed * 0.7 + meta.phase) * params.snowSway;
+      }
+      posAttr.needsUpdate = true;
+
+      // The backdrop flock follows its own path and is excluded from collisions.
+      const currentPos = flightPath.getPointAt(flightAccum);
+      const nextPos = flightPath.getPointAt((flightAccum + 0.01) % 1);
+      flamingoGroup.position.copy(currentPos);
+      flamingoGroup.lookAt(nextPos);
+      flamingoMixers.forEach((mixer) => mixer.update(delta));
+      dynamicObjects.forEach((item) => {
+        if (item.mixer) item.mixer.update(delta);
+      });
+
+      camera.position.x += (mouse.x * 2.2 - camera.position.x) * 0.03;
+      camera.position.y += (mouse.y * 1.6 + 2.5 - camera.position.y) * 0.03;
+
+      controls.update();
+      composer.render();
+    }
+
+    animate();
+  </script>
+</body>
+</html>
